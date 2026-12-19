@@ -1,0 +1,148 @@
+# Declarative, data-only detection rules for AI SOC Monitor (Stage 4).
+# Rules are loaded strictly with yaml.safe_load() and validated by Pydantic.
+# No expressions, scripts, shell commands, or dynamic code are ever evaluated.
+
+rules:
+  - rule_id: SOC-AUTH-001
+    name: Brute Force Login
+    description: Detects repeated failed login attempts against the same host and username within 5 minutes.
+    severity: high
+    enabled: true
+    detection_type: event_threshold
+    event_types:
+      - failed_login
+    source_types: []
+    threshold: 5
+    time_window_seconds: 300
+    group_by:
+      - hostname
+      - username
+    conditions: []
+    alert_title: "Multiple Failed Login Attempts Detected"
+    alert_description: "At least 5 failed login events were observed for the same host and account within 5 minutes."
+
+  - rule_id: SOC-SSH-001
+    name: SSH Authentication Attack
+    description: Detects repeated SSH authentication failures targeting the same host from the same source IP within 5 minutes.
+    severity: high
+    enabled: true
+    detection_type: event_threshold
+    event_types:
+      - ssh_auth_failure
+    source_types: []
+    threshold: 5
+    time_window_seconds: 300
+    group_by:
+      - hostname
+      - source_ip
+    conditions: []
+    alert_title: "Repeated SSH Authentication Failures"
+    alert_description: "At least 5 SSH authentication failure events occurred for the same host and source IP within 5 minutes."
+
+  - rule_id: SOC-RDP-001
+    name: RDP Login Attack
+    description: Detects repeated RDP login failures targeting the same host from the same source IP within 5 minutes.
+    severity: high
+    enabled: true
+    detection_type: event_threshold
+    event_types:
+      - rdp_login_failure
+    source_types: []
+    threshold: 5
+    time_window_seconds: 300
+    group_by:
+      - hostname
+      - source_ip
+    conditions: []
+    alert_title: "Repeated RDP Login Failures"
+    alert_description: "At least 5 RDP login failure events occurred for the same host and source IP within 5 minutes."
+
+  - rule_id: SOC-EXEC-001
+    name: Suspicious PowerShell
+    description: Flags suspicious PowerShell activity events strictly as untrusted data indicators.
+    severity: high
+    enabled: true
+    detection_type: single_event
+    event_types:
+      - suspicious_powershell
+    source_types: []
+    threshold: 1
+    time_window_seconds: 300
+    group_by:
+      - hostname
+      - username
+    conditions: []
+    alert_title: "Suspicious PowerShell Activity Detected"
+    alert_description: "A suspicious PowerShell indicator event was reported and requires analyst review."
+
+  - rule_id: SOC-NET-001
+    name: Port Scan Detection
+    description: Detects a source IP probing 10 or more distinct destination ports within 5 minutes.
+    severity: medium
+    enabled: true
+    detection_type: distinct_field_threshold
+    event_types:
+      - port_scan
+    source_types: []
+    threshold: 10
+    time_window_seconds: 300
+    group_by:
+      - source_ip
+    distinct_field: metadata.destination_port
+    conditions: []
+    alert_title: "Potential Port Scan Activity Detected"
+    alert_description: "A single source IP appeared to target 10 or more distinct destination ports within 5 minutes."
+
+  - rule_id: SOC-PRIV-001
+    name: Privilege Escalation
+    description: Flags reported privilege escalation events for immediate investigation.
+    severity: critical
+    enabled: true
+    detection_type: single_event
+    event_types:
+      - privilege_escalation
+    source_types: []
+    threshold: 1
+    time_window_seconds: 300
+    group_by:
+      - hostname
+      - username
+    conditions: []
+    alert_title: "Privilege Escalation Event Detected"
+    alert_description: "A privilege escalation event was reported and requires urgent analyst triage."
+
+  - rule_id: SOC-NET-002
+    name: Suspicious Outbound Connection
+    description: Flags unusual outbound network connection events for review.
+    severity: medium
+    enabled: true
+    detection_type: single_event
+    event_types:
+      - unusual_outbound_connection
+    source_types: []
+    threshold: 1
+    time_window_seconds: 300
+    group_by:
+      - hostname
+      - source_ip
+      - destination_ip
+    conditions: []
+    alert_title: "Unusual Outbound Network Connection"
+    alert_description: "An unusual outbound connection event was recorded and should be reviewed by an analyst."
+
+  - rule_id: SOC-FIM-001
+    name: File Integrity Change
+    description: Flags file integrity monitoring events indicating unauthorized or unexpected file changes.
+    severity: medium
+    enabled: true
+    detection_type: single_event
+    event_types:
+      - file_integrity_change
+    source_types: []
+    threshold: 1
+    time_window_seconds: 300
+    group_by:
+      - hostname
+    conditions: []
+    alert_title: "File Integrity Change Detected"
+    alert_description: "A file integrity monitoring event reported an unexpected change on the host."

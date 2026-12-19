@@ -9,12 +9,14 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from backend.app.api.alerts import alerts_router, detection_router
 from backend.app.api.audit import router as audit_router
 from backend.app.api.auth import router as auth_router
 from backend.app.api.events import router as events_router
 from backend.app.api.routes import router as health_router
 from backend.app.core.config import get_settings
 from backend.app.db.session import dispose_engine, init_db
+from backend.app.detection.registry import get_rule_registry
 
 logger = logging.getLogger(__name__)
 
@@ -100,9 +102,10 @@ class RequestSizeLimitMiddleware:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize database tables at startup and release connections at shutdown."""
+    """Initialize database tables, load detection rules, and release connections."""
 
     init_db()
+    get_rule_registry()
     try:
         yield
     finally:
@@ -113,12 +116,12 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.3.0",
+    version="0.4.0",
     description=(
         "Backend API for an AI-powered SOC monitoring platform. "
         "Provides health monitoring, scoped API key authentication, "
         "append-only audit logging, single and batch security event ingestion, "
-        "filtered retrieval, and event status tracking."
+        "rule-based threat detection, and alert triage endpoints."
     ),
     debug=settings.debug,
     lifespan=lifespan,
@@ -157,3 +160,5 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(events_router)
+app.include_router(alerts_router)
+app.include_router(detection_router)

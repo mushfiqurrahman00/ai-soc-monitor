@@ -1,5 +1,14 @@
 """Pydantic schemas package."""
 
+from backend.app.schemas.alert import (
+    AlertDetailResponse,
+    AlertEventRef,
+    AlertListResponse,
+    AlertResponse,
+    AlertStatusUpdate,
+    DetectionRuleListResponse,
+    DetectionRuleResponse,
+)
 from backend.app.schemas.audit_log import AuditLogListResponse, AuditLogResponse
 from backend.app.schemas.auth import (
     APIKeyCreate,
@@ -18,12 +27,19 @@ from backend.app.schemas.security_event import (
 )
 
 __all__ = [
+    "AlertDetailResponse",
+    "AlertEventRef",
+    "AlertListResponse",
+    "AlertResponse",
+    "AlertStatusUpdate",
     "APIKeyCreate",
     "APIKeyCreatedResponse",
     "APIKeyListResponse",
     "APIKeyResponse",
     "AuditLogListResponse",
     "AuditLogResponse",
+    "DetectionRuleListResponse",
+    "DetectionRuleResponse",
     "SecurityEventBatchItemResult",
     "SecurityEventBatchRequest",
     "SecurityEventBatchResponse",

@@ -5,23 +5,23 @@ to collect security events, detect suspicious activity, investigate alerts,
 and help analysts respond safely. The first release targets Bangladesh SMEs
 and is being built incrementally for a low-resource development laptop.
 
-## Stage 3 status
+## Stage 4 status
 
 This repository now includes:
 
 - **Stage 1**: FastAPI skeleton, `SOC_` environment config, public `/health` endpoint, Swagger docs (`/docs`), Pytest setup, secret-safe `.gitignore`
 - **Stage 2**: SQLite + SQLAlchemy 2.x database layer, `SecurityEvent` model, Pydantic v2 validation, filtered/paginated retrieval, status updates
-- **Stage 3**:
-  - Salted-hash **API key authentication** via `X-API-Key` with explicit least-privilege scopes (`events:read`, `events:write`, `events:status:write`, `admin`)
-  - Local-only **administrator key bootstrap script** (`scripts/bootstrap_admin_key.py`)
-  - Administrator-protected **API key management** (`/api/v1/auth/api-keys`) with soft revocation and self-lockout protection
-  - Append-only **audit logging** (`audit_logs`) and read-only admin endpoint (`/api/v1/audit-logs`)
-  - **Batch event ingestion** (`POST /api/v1/events/batch`, max 100 events, partial-success savepoints)
-  - Request body size limits (`10 MB` batch / `1 MB` other endpoints)
-  - Standalone **synthetic security event generator** (`scripts/generate_security_events.py`) covering 10 scenarios
+- **Stage 3**: Salted-hash `X-API-Key` authentication with explicit scopes, local admin bootstrap CLI, API key management with soft revocation, append-only `audit_logs`, batch ingestion (max 100, savepoints), request body size limits, and standalone synthetic event generator
+- **Stage 4**:
+  - Declarative, data-only **YAML detection rules** (`detection-rules/rules.yaml`) loaded safely via `yaml.safe_load()` + Pydantic validation (8 rules covering brute force, SSH, RDP, suspicious PowerShell, port scan, privilege escalation, unusual outbound, and file integrity changes)
+  - Deterministic **Rule-Based Detection Engine** (`backend/app/detection/`) with bounded sliding-window queries, entity grouping, and savepoint-safe fingerprint deduplication
+  - `Alert` ORM model and many-to-many `alert_events` association table (no `raw_log` duplication)
+  - Controlled post-commit detection triggering for both single and batch ingestion
+  - Scoped **Alert & Rule Inspection APIs** (`/api/v1/alerts`, `/api/v1/detection/rules`) with `alerts:read` and `alerts:manage` scopes and audit-logged status updates
 
-Endpoint agents, Wazuh, detection rules, threat intelligence, AI/LLM investigation,
-frontend UI, automated response, Docker, Redis, and PostgreSQL are intentionally deferred.
+AI/LLM investigation, threat intelligence feeds, endpoint agents, Wazuh,
+frontend UI, automated response, Docker, Redis, Celery, and PostgreSQL remain
+deferred to later stages.
 
 ## Requirements
 
@@ -107,9 +107,13 @@ Use port `8081` locally (port `8000` can hit Windows socket permission errors):
 | `GET` | `/api/v1/auth/api-keys/{key_id}` | `admin` | Retrieve safe metadata for one key |
 | `DELETE` | `/api/v1/auth/api-keys/{key_id}` | `admin` | Soft-revoke a key (blocks self-lockout / last admin) |
 | `GET` | `/api/v1/audit-logs` | `admin` | Query append-only audit logs with filters & pagination |
+| `GET` | `/api/v1/alerts` | `alerts:read` | List alerts with filters (`severity`, `status`, `rule_id`, `source_hostname`) and pagination |
+| `GET` | `/api/v1/alerts/{alert_id}` | `alerts:read` | Get one alert with evidence and linked event references (no `raw_log`) |
+| `PATCH` | `/api/v1/alerts/{alert_id}/status` | `alerts:manage` | Update alert triage status and write an audit log entry |
+| `GET` | `/api/v1/detection/rules` | `alerts:read` | Inspect loaded detection rule metadata (no filesystem paths) |
 
-`DELETE` is not exposed for security events, and write/modify/delete methods are
-not exposed for audit logs.
+`DELETE` is not exposed for security events or alerts, and write/modify/delete
+methods are not exposed for audit logs.
 
 ## PowerShell examples
 
@@ -158,11 +162,13 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8081/api/v1/events/batch" 
     -Headers $ingestHeaders -ContentType "application/json" -Body $batchBody
 ```
 
-Query events and audit logs (with admin key):
+Query events, alerts, rules, and audit logs (with admin key):
 
 ```powershell
 Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/events?severity=medium&limit=20&offset=0" -Headers $adminHeaders
-Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/audit-logs?action=event.batch_ingested&limit=20" -Headers $adminHeaders
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/detection/rules" -Headers $adminHeaders
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/alerts?limit=20&offset=0" -Headers $adminHeaders
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/audit-logs?action=alert.created&limit=20" -Headers $adminHeaders
 ```
 
 Revoke the ingestion key when done:

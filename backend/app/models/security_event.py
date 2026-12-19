@@ -1,14 +1,19 @@
 """SQLAlchemy ORM model and enums for security events."""
 
+from __future__ import annotations
+
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import CheckConstraint, Integer, JSON, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
 from backend.app.db.types import UTCDateTime, utc_now
+
+if TYPE_CHECKING:
+    from backend.app.models.alert import Alert
 
 
 class EventSeverity(StrEnum):
@@ -78,4 +83,9 @@ class SecurityEvent(Base):
         JSON,
         nullable=True,
         default=None,
+    )
+    alerts: Mapped[list[Alert]] = relationship(
+        "Alert",
+        secondary="alert_events",
+        back_populates="events",
     )

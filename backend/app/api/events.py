@@ -24,6 +24,7 @@ from backend.app.schemas.security_event import (
     SecurityEventStatusUpdate,
 )
 from backend.app.services.audit import record_audit_log
+from backend.app.services.detection import safe_run_detection_after_commit
 
 router = APIRouter(prefix="/api/v1/events", tags=["Security Events"])
 
@@ -142,6 +143,8 @@ def create_event(
             ) from None
         raise
 
+    # Run detection only after the event transaction is durably committed.
+    safe_run_detection_after_commit([event.event_id])
     return event
 
 
@@ -172,6 +175,7 @@ def batch_ingest_events(
     """Validate and ingest up to 100 events using savepoint-isolated partial success."""
 
     results: list[SecurityEventBatchItemResult] = []
+    created_event_ids: list[str] = []
     created_count = 0
     duplicate_count = 0
     invalid_count = 0
@@ -224,6 +228,7 @@ def batch_ingest_events(
             raise
 
         created_count += 1
+        created_event_ids.append(validated.event_id)
         results.append(
             SecurityEventBatchItemResult(
                 index=index,
@@ -259,6 +264,9 @@ def batch_ingest_events(
         commit=False,
     )
     db.commit()
+
+    # Evaluate only newly created events after the batch transaction commits.
+    safe_run_detection_after_commit(created_event_ids)
 
     return SecurityEventBatchResponse(
         total_submitted=total_submitted,

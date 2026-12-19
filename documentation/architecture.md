@@ -7,7 +7,7 @@ Windows development laptop while preserving strict security and module
 boundaries for later stages (detection rules, threat intelligence, AI
 investigation, and dashboard UI).
 
-## Request flow (Stages 1–3)
+## Request flow (Stages 1–4)
 
 ```text
 Synthetic generator / future collectors          Admin CLI / Analyst client
@@ -22,17 +22,20 @@ Synthetic generator / future collectors          Admin CLI / Analyst client
         - Auth:    X-API-Key -> salted SHA-256 + constant-time verify
                    + explicit scope check (401 uniform / 403 denied)
         - Routes:  /api/v1/events (+ /batch), /api/v1/auth/api-keys,
-                   /api/v1/audit-logs (read-only)
+                   /api/v1/audit-logs, /api/v1/alerts, /api/v1/detection/rules
                                     |
                                     v
-                   Services & Validation (schemas/ + services/)
-        - Pydantic v2 strict validation & size caps
-        - Savepoint-isolated partial-success batch ingestion
-        - Atomic AuditLog writes inside data transactions
+               Services & Detection Engine (detection/ + services/)
+        - Pydantic v2 validation & size caps
+        - Declarative YAML rules (yaml.safe_load + strict Pydantic validation)
+        - Post-commit synchronous detection in an isolated DB session
+        - Savepoint-safe alert deduplication via bucketed fingerprints
                                     |
                                     v
                  SQLAlchemy 2.x + SQLite (database/ai_soc_monitor.db)
         - security_events  (indexed, CHECK constraints, UTCDateTime)
+        - alerts           (unique alert_id + fingerprint, CHECK constraints)
+        - alert_events     (M2M join table; no raw_log duplication)
         - api_keys         (salted hashes only, soft revocation)
         - audit_logs       (append-only via API, indexed, CHECK outcome)
 ```
@@ -50,6 +53,8 @@ Synthetic generator / future collectors          Admin CLI / Analyst client
   - `events:write`: `POST /api/v1/events`, `POST /api/v1/events/batch`
   - `events:read`: `GET /api/v1/events`, `GET /api/v1/events/{event_id}`
   - `events:status:write`: `PATCH /api/v1/events/{event_id}/status`
+  - `alerts:read`: `GET /api/v1/alerts`, `GET /api/v1/alerts/{alert_id}`, `GET /api/v1/detection/rules`
+  - `alerts:manage`: `PATCH /api/v1/alerts/{alert_id}/status`
   - `admin`: `/api/v1/auth/api-keys` and `GET /api/v1/audit-logs`
 - **Bootstrap**: No default key is created automatically. `scripts/bootstrap_admin_key.py`
   requires an environment-supplied `SOC_BOOTSTRAP_ADMIN_SECRET` (>= 16 chars)
@@ -97,8 +102,30 @@ semantics:
   until a trusted reverse-proxy configuration exists.
 - `scripts/generate_security_events.py` produces synthetic sample data only.
 
+## Detection engine and deduplication (Stage 4)
+
+- **Declarative rules (`detection-rules/rules.yaml`)**: Loaded safely with
+  `yaml.safe_load()` and validated individually with Pydantic (`DetectionRule`).
+  Invalid rules are logged safely and skipped without crashing startup. No
+  `eval()`, `exec()`, or arbitrary code execution is ever permitted.
+- **Triggering**: After `POST /api/v1/events` or `POST /api/v1/events/batch`
+  commits durably, `safe_run_detection_after_commit()` executes synchronously
+  in a **separate short-lived SQLAlchemy session**. Detection errors are logged
+  by exception class only and never roll back or corrupt ingested events.
+  (Synchronous post-commit execution avoids SQLite thread-lock issues and
+  background-queue memory overhead on 8 GB RAM; high-throughput deployments can
+  replace this hook with a queue later.)
+- **Deduplication**:
+  - `group_hash = sha256({"rule_id": rule_id, "group": normalized_group_values})[:24]`.
+  - Window lookup reuses an active alert (`new` or `investigating`) matching the
+    same `rule_id` and `group_hash` within `[timestamp - window, timestamp + window]`.
+  - New alerts use a unique DB-enforced `fingerprint = fp:<rule_id>:<group_hash>:<epoch_bucket>`,
+    protected by savepoint `IntegrityError` recovery against concurrent inserts.
+  - `occurrence_count` is derived from distinct rows in `alert_events` so
+    re-evaluating events is strictly idempotent.
+
 ## Next recommended stage
 
-Stage 4 should add rule-based threat detection (in `detection-rules/`), alert
-generation mapped to stored `security_events`, and safe query/alert endpoints
-once approved.
+Stage 5 should add threat-intelligence enrichment abstractions (in
+`threat-intelligence/`) and alert context enrichment using pluggable, mocked or
+API-key-configured feeds before AI investigation in Stage 6.

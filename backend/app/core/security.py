@@ -21,6 +21,8 @@ class APIKeyScope(StrEnum):
     EVENTS_READ = "events:read"
     EVENTS_WRITE = "events:write"
     EVENTS_STATUS_WRITE = "events:status:write"
+    ALERTS_READ = "alerts:read"
+    ALERTS_MANAGE = "alerts:manage"
     ADMIN = "admin"
 
 
@@ -28,6 +30,8 @@ ADMIN_BOOTSTRAP_SCOPES: tuple[APIKeyScope, ...] = (
     APIKeyScope.EVENTS_READ,
     APIKeyScope.EVENTS_WRITE,
     APIKeyScope.EVENTS_STATUS_WRITE,
+    APIKeyScope.ALERTS_READ,
+    APIKeyScope.ALERTS_MANAGE,
     APIKeyScope.ADMIN,
 )
 
