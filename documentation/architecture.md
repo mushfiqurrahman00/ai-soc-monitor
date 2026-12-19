@@ -7,7 +7,7 @@ Windows development laptop while preserving strict security and module
 boundaries for later stages (detection rules, threat intelligence, AI
 investigation, and dashboard UI).
 
-## Request flow (Stages 1–4)
+## Request flow (Stages 1–5)
 
 ```text
 Synthetic generator / future collectors          Admin CLI / Analyst client
@@ -22,22 +22,25 @@ Synthetic generator / future collectors          Admin CLI / Analyst client
         - Auth:    X-API-Key -> salted SHA-256 + constant-time verify
                    + explicit scope check (401 uniform / 403 denied)
         - Routes:  /api/v1/events (+ /batch), /api/v1/auth/api-keys,
-                   /api/v1/audit-logs, /api/v1/alerts, /api/v1/detection/rules
+                   /api/v1/audit-logs, /api/v1/alerts (+ /enrich, /enrichment),
+                   /api/v1/detection/rules, /api/v1/threat-intelligence/lookup
                                     |
                                     v
-               Services & Detection Engine (detection/ + services/)
-        - Pydantic v2 validation & size caps
-        - Declarative YAML rules (yaml.safe_load + strict Pydantic validation)
+    Detection & Threat Intelligence (detection/ + threat_intelligence/ + services/)
+        - Pydantic v2 validation & strict indicator normalization (no URLs/SSRF)
+        - Declarative YAML rules (yaml.safe_load + Pydantic validation)
         - Post-commit synchronous detection in an isolated DB session
-        - Savepoint-safe alert deduplication via bucketed fingerprints
+        - Offline MockThreatIntelProvider + TTL cache (external disabled by default)
                                     |
                                     v
                  SQLAlchemy 2.x + SQLite (database/ai_soc_monitor.db)
-        - security_events  (indexed, CHECK constraints, UTCDateTime)
-        - alerts           (unique alert_id + fingerprint, CHECK constraints)
-        - alert_events     (M2M join table; no raw_log duplication)
-        - api_keys         (salted hashes only, soft revocation)
-        - audit_logs       (append-only via API, indexed, CHECK outcome)
+        - security_events       (indexed, CHECK constraints, UTCDateTime)
+        - alerts                (unique alert_id + fingerprint, CHECK constraints)
+        - alert_events          (M2M join table; no raw_log duplication)
+        - indicator_enrichments (unique indicator+type+provider, TTL cache)
+        - alert_enrichments     (M2M join table linking alerts to cached intel)
+        - api_keys              (salted hashes only, soft revocation)
+        - audit_logs            (append-only via API, indexed, CHECK outcome)
 ```
 
 ## Authentication design
@@ -53,8 +56,8 @@ Synthetic generator / future collectors          Admin CLI / Analyst client
   - `events:write`: `POST /api/v1/events`, `POST /api/v1/events/batch`
   - `events:read`: `GET /api/v1/events`, `GET /api/v1/events/{event_id}`
   - `events:status:write`: `PATCH /api/v1/events/{event_id}/status`
-  - `alerts:read`: `GET /api/v1/alerts`, `GET /api/v1/alerts/{alert_id}`, `GET /api/v1/detection/rules`
-  - `alerts:manage`: `PATCH /api/v1/alerts/{alert_id}/status`
+  - `alerts:read`: `GET /api/v1/alerts`, `GET /api/v1/alerts/{alert_id}`, `GET /api/v1/alerts/{alert_id}/enrichment`, `GET /api/v1/detection/rules`, `GET /api/v1/threat-intelligence/lookup`
+  - `alerts:manage`: `PATCH /api/v1/alerts/{alert_id}/status`, `POST /api/v1/alerts/{alert_id}/enrich`
   - `admin`: `/api/v1/auth/api-keys` and `GET /api/v1/audit-logs`
 - **Bootstrap**: No default key is created automatically. `scripts/bootstrap_admin_key.py`
   requires an environment-supplied `SOC_BOOTSTRAP_ADMIN_SECRET` (>= 16 chars)
@@ -124,8 +127,35 @@ semantics:
   - `occurrence_count` is derived from distinct rows in `alert_events` so
     re-evaluating events is strictly idempotent.
 
+## Threat intelligence enrichment (Stage 5)
+
+- **Provider abstraction (`backend/app/threat_intelligence/`)**:
+  `ThreatIntelProvider` defines a normalized `lookup()` contract returning
+  `NormalizedEnrichment` (risk score `0–100`, where higher = riskier, verdict
+  `malicious` | `suspicious` | `clean` | `unknown`, categories, tags, `provider`,
+  `is_mock`, `last_checked`, `expires_at`).
+- **Offline default**: `MockThreatIntelProvider` (`mock_local`) runs fully
+  offline using documentation/private/synthetic fixtures and explicitly flags
+  results with `is_mock=True` and `simulated_notice`.
+- **Caching**: `indicator_enrichments` enforces uniqueness on
+  `(indicator, indicator_type, provider)` and refreshes expired rows in place
+  using savepoint-safe upserts. `alert_enrichments` links alerts to shared cached
+  entries without duplication.
+- **Privacy & SSRF defense**: Only allowlisted fields (`source_ip`,
+  `destination_ip`, and explicit metadata keys for IP/domain/hash) are extracted;
+  `raw_log`, `description`, `username`, `hostname`, passwords, and tokens are
+  never inspected. URLs, schemes, ports, control characters, and user-supplied
+  provider URLs are rejected.
+- **Failure isolation**: Per-indicator provider failures return sanitized
+  `failures` entries on `POST /enrich` and never prevent alert retrieval
+  (`GET /api/v1/alerts/{alert_id}`).
+- **External providers**: Disabled by default (`SOC_THREAT_INTEL_EXTERNAL_ENABLED=false`)
+  behind `DisabledExternalProvider` stubs with timeout and env-secret configs.
+
 ## Next recommended stage
 
-Stage 5 should add threat-intelligence enrichment abstractions (in
-`threat-intelligence/`) and alert context enrichment using pluggable, mocked or
-API-key-configured feeds before AI investigation in Stage 6.
+Stage 6 should build an **AI Security Analyst Investigation Layer** (in
+`ai-engine/`) using a cloud-API provider abstraction (plus an offline mock
+provider for 8 GB RAM development) that explains alerts and enrichment context
+in plain language for Bangladesh SMEs while treating logs strictly as untrusted
+data and never executing commands.

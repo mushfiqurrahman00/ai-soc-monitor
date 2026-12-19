@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.app.models.security_event import EventSeverity, EventStatus
+from backend.app.threat_intelligence.schemas import NormalizedEnrichment
 
 
 class AlertEventRef(BaseModel):
@@ -45,9 +46,10 @@ class AlertResponse(BaseModel):
 
 
 class AlertDetailResponse(AlertResponse):
-    """Alert detail including linked security event references."""
+    """Alert detail including linked security event references and cached enrichments."""
 
     events: list[AlertEventRef] = Field(default_factory=list)
+    enrichments: list[NormalizedEnrichment] = Field(default_factory=list)
 
 
 class AlertListResponse(BaseModel):

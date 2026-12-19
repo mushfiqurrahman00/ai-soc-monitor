@@ -14,6 +14,7 @@ from backend.app.api.audit import router as audit_router
 from backend.app.api.auth import router as auth_router
 from backend.app.api.events import router as events_router
 from backend.app.api.routes import router as health_router
+from backend.app.api.threat_intel import alert_enrichment_router, threat_intel_router
 from backend.app.core.config import get_settings
 from backend.app.db.session import dispose_engine, init_db
 from backend.app.detection.registry import get_rule_registry
@@ -116,12 +117,12 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.4.0",
+    version="0.5.0",
     description=(
         "Backend API for an AI-powered SOC monitoring platform. "
         "Provides health monitoring, scoped API key authentication, "
         "append-only audit logging, single and batch security event ingestion, "
-        "rule-based threat detection, and alert triage endpoints."
+        "rule-based threat detection, alert triage, and threat intelligence enrichment."
     ),
     debug=settings.debug,
     lifespan=lifespan,
@@ -161,4 +162,6 @@ app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(events_router)
 app.include_router(alerts_router)
+app.include_router(alert_enrichment_router)
 app.include_router(detection_router)
+app.include_router(threat_intel_router)

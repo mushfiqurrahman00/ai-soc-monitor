@@ -21,6 +21,7 @@ from backend.app.schemas.alert import (
     DetectionRuleResponse,
 )
 from backend.app.services.detection import update_alert_status
+from backend.app.services.enrichment import get_alert_enrichments_safe
 
 alerts_router = APIRouter(prefix="/api/v1/alerts", tags=["Alerts"])
 detection_router = APIRouter(prefix="/api/v1/detection", tags=["Detection Rules"])
@@ -166,6 +167,7 @@ def get_alert(
     return AlertDetailResponse(
         **base_data,
         events=[AlertEventRef.model_validate(ev) for ev in linked_events],
+        enrichments=get_alert_enrichments_safe(db, alert.id),
     )
 
 

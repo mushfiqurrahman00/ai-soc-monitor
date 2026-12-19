@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./database/ai_soc_monitor.db"
     bootstrap_admin_secret: str | None = Field(default=None, repr=False)
     max_request_body_bytes: int = 10 * 1024 * 1024
+    # Threat intelligence enrichment stays strictly offline (mock) unless explicitly enabled.
+    threat_intel_enabled: bool = True
+    threat_intel_provider: str = "mock"
+    threat_intel_external_enabled: bool = False
+    threat_intel_cache_ttl_seconds: int = Field(default=3600, ge=60, le=604800)
+    threat_intel_connect_timeout_seconds: float = Field(default=3.0, gt=0.0, le=30.0)
+    threat_intel_read_timeout_seconds: float = Field(default=5.0, gt=0.0, le=60.0)
+    virustotal_api_key: str | None = Field(default=None, repr=False)
+    abuseipdb_api_key: str | None = Field(default=None, repr=False)
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
