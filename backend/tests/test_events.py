@@ -1,6 +1,6 @@
-"""Automated API tests for the security event ingestion and query endpoints."""
+"""Automated API tests for security event ingestion and query endpoints."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +9,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 from backend.app.core.config import get_settings
-from backend.app.db.session import dispose_engine, get_db
+from backend.app.core.security import ADMIN_BOOTSTRAP_SCOPES
+from backend.app.db.session import dispose_engine, get_db, get_session_factory
 from backend.app.main import app
+from backend.app.models.api_key import APIKey
+from backend.app.services.api_keys import create_api_key
 
 
 def _sample_event(**overrides: Any) -> dict[str, Any]:
@@ -37,19 +40,18 @@ def _sample_event(**overrides: Any) -> dict[str, Any]:
 
 
 @pytest.fixture()
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
-    """Run the FastAPI app against an isolated temporary SQLite database."""
+def client(
+    isolated_client: TestClient,
+    issue_api_key: Callable[..., tuple[APIKey, str]],
+) -> TestClient:
+    """Attach an authenticated API key header to the isolated TestClient."""
 
-    test_db = tmp_path / "test_api_events.db"
-    monkeypatch.setenv("SOC_DATABASE_URL", f"sqlite:///{test_db.as_posix()}")
-    get_settings.cache_clear()
-    dispose_engine()
-
-    with TestClient(app) as test_client:
-        yield test_client
-
-    dispose_engine()
-    get_settings.cache_clear()
+    _record, plaintext = issue_api_key(
+        name="stage2-regression-key",
+        scopes=ADMIN_BOOTSTRAP_SCOPES,
+    )
+    isolated_client.headers.update({"X-API-Key": plaintext})
+    return isolated_client
 
 
 def test_create_valid_event_returns_201_and_omits_internal_id(client: TestClient) -> None:
@@ -241,7 +243,6 @@ def test_list_events_filters(client: TestClient) -> None:
     for event in events:
         assert client.post("/api/v1/events", json=event).status_code == 201
 
-    # Move EVT-F-1 to investigating so we can test the status filter.
     patch_resp = client.patch("/api/v1/events/EVT-F-1/status", json={"status": "investigating"})
     assert patch_resp.status_code == 200
 
@@ -318,8 +319,11 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
     schema = openapi.json()
     assert "/health" in schema["paths"]
     assert "/api/v1/events" in schema["paths"]
+    assert "/api/v1/events/batch" in schema["paths"]
     assert "/api/v1/events/{event_id}" in schema["paths"]
     assert "/api/v1/events/{event_id}/status" in schema["paths"]
+    assert "/api/v1/auth/api-keys" in schema["paths"]
+    assert "/api/v1/audit-logs" in schema["paths"]
     assert "metadata" in schema["components"]["schemas"]["SecurityEventResponse"]["properties"]
 
 
@@ -338,10 +342,16 @@ def test_database_error_does_not_leak_internal_details(
     def override_get_db() -> Generator[Any, None, None]:
         yield BrokenSession()
 
+    # Keep the override active so even auth DB lookups trigger the error handler cleanly.
     app.dependency_overrides[get_db] = override_get_db
     try:
         with TestClient(app, raise_server_exceptions=False) as err_client:
-            response = err_client.get("/api/v1/events/EVT-1")
+            # Confirm get_session_factory works too before making the failing request.
+            with get_session_factory()() as db:
+                _record, key = create_api_key(
+                    db, name="err-test", scopes=ADMIN_BOOTSTRAP_SCOPES, actor_type="bootstrap"
+                )
+            response = err_client.get("/api/v1/events/EVT-1", headers={"X-API-Key": key})
     finally:
         app.dependency_overrides.clear()
         dispose_engine()

@@ -295,3 +295,43 @@ class SecurityEventListResponse(BaseModel):
     limit: int = Field(ge=1, description="Maximum number of events requested per page.")
     offset: int = Field(ge=0, description="Number of matching events skipped.")
     has_more: bool = Field(description="True when more matching events exist beyond this page.")
+
+
+MAX_BATCH_EVENTS = 100
+
+
+class SecurityEventBatchRequest(BaseModel):
+    """Batch ingestion request accepting up to 100 raw security event objects."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[Any] = Field(
+        ...,
+        max_length=MAX_BATCH_EVENTS,
+        description="List of security events to validate and ingest (maximum 100 per request).",
+    )
+
+
+class SecurityEventBatchItemResult(BaseModel):
+    """Outcome for a single event within a batch ingestion request."""
+
+    index: int = Field(ge=0, description="Zero-based index in the submitted events list.")
+    event_id: str | None = Field(
+        default=None,
+        description="Event identifier when safely parseable, otherwise null.",
+    )
+    outcome: str = Field(description="One of: created, duplicate, invalid.")
+    error: str | None = Field(
+        default=None,
+        description="Safe validation or conflict message when not created.",
+    )
+
+
+class SecurityEventBatchResponse(BaseModel):
+    """Summary and per-item outcomes for a batch ingestion request."""
+
+    total_submitted: int = Field(ge=0)
+    created: int = Field(ge=0)
+    duplicates: int = Field(ge=0)
+    invalid: int = Field(ge=0)
+    results: list[SecurityEventBatchItemResult]

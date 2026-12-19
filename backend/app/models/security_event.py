@@ -1,13 +1,14 @@
 """SQLAlchemy ORM model and enums for security events."""
 
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, JSON, String, Text, TypeDecorator
+from sqlalchemy import CheckConstraint, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
+from backend.app.db.types import UTCDateTime, utc_now
 
 
 class EventSeverity(StrEnum):
@@ -27,37 +28,6 @@ class EventStatus(StrEnum):
     INVESTIGATING = "investigating"
     RESOLVED = "resolved"
     FALSE_POSITIVE = "false_positive"
-
-
-class UTCDateTime(TypeDecorator[datetime]):
-    """Store timestamps as UTC and always return timezone-aware UTC datetimes.
-
-    SQLite strips timezone offsets when reading DATETIME values back, so this
-    decorator ensures timestamps remain consistently timezone-aware in Python.
-    """
-
-    impl = DateTime(timezone=True)
-    cache_ok = True
-
-    def process_bind_param(self, value: datetime | None, dialect: object) -> datetime | None:
-        if value is None:
-            return None
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
-
-    def process_result_value(self, value: datetime | None, dialect: object) -> datetime | None:
-        if value is None:
-            return None
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
-
-
-def _utc_now() -> datetime:
-    """Return the current UTC timestamp."""
-
-    return datetime.now(timezone.utc)
 
 
 def _sql_in_values(enum_cls: type[StrEnum]) -> str:
@@ -84,7 +54,7 @@ class SecurityEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     event_id: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
     timestamp: Mapped[datetime] = mapped_column(UTCDateTime(), index=True, nullable=False)
-    received_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_utc_now, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, nullable=False)
     source: Mapped[str] = mapped_column(String(128), nullable=False)
     source_type: Mapped[str] = mapped_column(String(64), nullable=False)
     hostname: Mapped[str | None] = mapped_column(String(255), index=True, nullable=True)

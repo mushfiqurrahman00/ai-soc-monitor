@@ -63,7 +63,7 @@ def create_db_engine(database_url: str | URL) -> Engine:
 
     if is_sqlite:
         # FastAPI handles sync routes in a threadpool, so SQLite needs this flag.
-        engine_kwargs["connect_args"] = {"check_same_thread": False}
+        engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 15}
         if not url.database or url.database == ":memory:":
             # Share one in-memory database across threads during tests.
             engine_kwargs["poolclass"] = StaticPool

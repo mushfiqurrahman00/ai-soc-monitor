@@ -5,23 +5,23 @@ to collect security events, detect suspicious activity, investigate alerts,
 and help analysts respond safely. The first release targets Bangladesh SMEs
 and is being built incrementally for a low-resource development laptop.
 
-## Stage 2 status
+## Stage 3 status
 
 This repository now includes:
 
-- FastAPI backend with health monitoring (`/health`) and Swagger docs (`/docs`)
-- Environment-based configuration with the `SOC_` prefix
-- SQLite database integration using SQLAlchemy 2.x
-- `SecurityEvent` ORM model with indexes, unique `event_id`, UTC timestamps,
-  severity/status check constraints, and JSON `metadata`
-- Pydantic v2 request and response validation schemas
-- Security event ingestion, retrieval, filtering, pagination, and status-update API
-- Automated Pytest suite covering Stage 1 health, database behavior, and API endpoints
-- Git and secret-safe ignore rules (local SQLite files are excluded from Git)
+- **Stage 1**: FastAPI skeleton, `SOC_` environment config, public `/health` endpoint, Swagger docs (`/docs`), Pytest setup, secret-safe `.gitignore`
+- **Stage 2**: SQLite + SQLAlchemy 2.x database layer, `SecurityEvent` model, Pydantic v2 validation, filtered/paginated retrieval, status updates
+- **Stage 3**:
+  - Salted-hash **API key authentication** via `X-API-Key` with explicit least-privilege scopes (`events:read`, `events:write`, `events:status:write`, `admin`)
+  - Local-only **administrator key bootstrap script** (`scripts/bootstrap_admin_key.py`)
+  - Administrator-protected **API key management** (`/api/v1/auth/api-keys`) with soft revocation and self-lockout protection
+  - Append-only **audit logging** (`audit_logs`) and read-only admin endpoint (`/api/v1/audit-logs`)
+  - **Batch event ingestion** (`POST /api/v1/events/batch`, max 100 events, partial-success savepoints)
+  - Request body size limits (`10 MB` batch / `1 MB` other endpoints)
+  - Standalone **synthetic security event generator** (`scripts/generate_security_events.py`) covering 10 scenarios
 
-Docker, Redis, PostgreSQL, Alembic migrations, authentication, endpoint agents,
-detection rules, threat intelligence feeds, AI investigation, and automated
-response are intentionally deferred to later stages.
+Endpoint agents, Wazuh, detection rules, threat intelligence, AI/LLM investigation,
+frontend UI, automated response, Docker, Redis, and PostgreSQL are intentionally deferred.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ response are intentionally deferred to later stages.
 - Python 3.13 or compatible Python 3.11+
 - Git
 
-All commands below run from:
+Run all commands below from:
 
 ```powershell
 cd "C:\Users\mushf\Downloads\project for 2026"
@@ -37,159 +37,169 @@ cd "C:\Users\mushf\Downloads\project for 2026"
 
 ## Setup
 
-Activate the virtual environment and install the lightweight Python
-dependencies:
-
-```powershell
-& .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-```
-
-If PowerShell blocks activation, run the executables directly instead:
-
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-Create a local environment file when you need to override defaults:
-
-```powershell
 Copy-Item .env.example .env
 ```
 
-The `.env` file is ignored by Git and must not contain values intended for
-source control.
+`.env` and `database/*.db` are ignored by Git and must never be committed.
 
-## Database setup and initialization
+## Environment variables
 
-- SQLAlchemy 2.x connects to SQLite using `SOC_DATABASE_URL` (default:
-  `sqlite:///./database/ai_soc_monitor.db`).
-- Relative SQLite paths are resolved against the project root directory so the
-  app works regardless of the working directory from which it is launched.
-- During application startup (FastAPI lifespan), `init_db()` ensures the
-  `database/` directory exists and calls `Base.metadata.create_all()` safely.
-  Existing tables are preserved and not duplicated.
-- The local SQLite database file (`*.db`) and journal/WAL sidecar files are
-  excluded from Git via `.gitignore`.
-- Automated tests always use isolated temporary SQLite databases under
-  Pytest's `tmp_path` so development data is never modified.
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `SOC_APP_NAME` | API title shown in `/health` and `/docs` | `AI SOC Monitor API` |
+| `SOC_ENVIRONMENT` | Runtime environment label | `development` |
+| `SOC_DEBUG` | FastAPI debug flag (stack traces stay hidden) | `false` |
+| `SOC_HOST` | Default bind host | `127.0.0.1` |
+| `SOC_PORT` | Default settings port (use `8081` locally) | `8000` |
+| `SOC_DATABASE_URL` | SQLAlchemy database URL | `sqlite:///./database/ai_soc_monitor.db` |
+| `SOC_BOOTSTRAP_ADMIN_SECRET` | One-time secret (>= 16 chars) for `scripts/bootstrap_admin_key.py` | unset |
+| `SOC_API_URL` | Target API base URL for `scripts/generate_security_events.py` | `http://127.0.0.1:8081` |
+| `SOC_API_KEY` | API key (`events:write`) read by the synthetic generator | unset |
 
-Alembic migrations are deferred until the schema evolves beyond initial
-development tables.
+## Bootstrap the first administrator API key
+
+No default API key is ever created automatically. Create your first admin key
+locally before calling protected endpoints:
+
+```powershell
+# Generate a strong one-time bootstrap secret for this PowerShell session only
+$bytes = New-Object byte[] 24
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$env:SOC_BOOTSTRAP_ADMIN_SECRET = [Convert]::ToBase64String($bytes)
+
+# Run the local bootstrap script
+.\.venv\Scripts\python.exe scripts\bootstrap_admin_key.py --name "initial-admin"
+
+# Remove the bootstrap secret immediately afterwards
+Remove-Item Env:SOC_BOOTSTRAP_ADMIN_SECRET
+```
+
+The plaintext key (`aisoc.<key_id>.<secret>`) is printed **once**. Only its
+salted SHA-256 hash (`sha256$<salt>$<digest>`) is stored in SQLite. Store the
+plaintext key in a password manager or your current shell session (`$env:SOC_API_KEY`).
+The bootstrap script refuses to run once any active admin key exists.
 
 ## Run the API
 
-Use port `8081` for local development (port `8000` can trigger a Windows socket
-permission error on some machines):
-
-```powershell
-& .\.venv\Scripts\Activate.ps1
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8081 --reload
-```
-
-Or without activating the venv:
+Use port `8081` locally (port `8000` can hit Windows socket permission errors):
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8081 --reload
 ```
 
-Useful URLs:
+- Health check (public): <http://127.0.0.1:8081/health>
+- Swagger UI (use **Authorize** -> `X-API-Key`): <http://127.0.0.1:8081/docs>
 
-- Health check: <http://127.0.0.1:8081/health>
-- Swagger UI: <http://127.0.0.1:8081/docs>
+## API endpoints and scopes
 
-## API endpoints
+| Method | Endpoint | Required scope | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/health` | public | Service health check |
+| `POST` | `/api/v1/events` | `events:write` | Ingest a single security event |
+| `POST` | `/api/v1/events/batch` | `events:write` | Batch ingest up to 100 events (partial success) |
+| `GET` | `/api/v1/events` | `events:read` | List events with filters and pagination |
+| `GET` | `/api/v1/events/{event_id}` | `events:read` | Retrieve one event by `event_id` |
+| `PATCH` | `/api/v1/events/{event_id}/status` | `events:status:write` | Update workflow status (separate from ingestion) |
+| `POST` | `/api/v1/auth/api-keys` | `admin` | Create a scoped API key (returns plaintext once) |
+| `GET` | `/api/v1/auth/api-keys` | `admin` | List API key metadata (no hashes/secrets) |
+| `GET` | `/api/v1/auth/api-keys/{key_id}` | `admin` | Retrieve safe metadata for one key |
+| `DELETE` | `/api/v1/auth/api-keys/{key_id}` | `admin` | Soft-revoke a key (blocks self-lockout / last admin) |
+| `GET` | `/api/v1/audit-logs` | `admin` | Query append-only audit logs with filters & pagination |
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `GET` | `/health` | Return service health metadata |
-| `POST` | `/api/v1/events` | Validate and store a new security event (`201`, or `409` on duplicate `event_id`) |
-| `GET` | `/api/v1/events` | List events with pagination (`limit`, `offset`) and filters (`severity`, `event_type`, `hostname`, `status`) |
-| `GET` | `/api/v1/events/{event_id}` | Retrieve one security event by `event_id` (`404` if missing) |
-| `PATCH` | `/api/v1/events/{event_id}/status` | Update event workflow status (`new`, `investigating`, `resolved`, `false_positive`) |
+`DELETE` is not exposed for security events, and write/modify/delete methods are
+not exposed for audit logs.
 
-Event deletion is intentionally not supported so audit records are preserved.
+## PowerShell examples
 
-### Example requests (PowerShell)
-
-Ingest a security event:
+Set your admin key in the current session:
 
 ```powershell
-$body = @{
-    event_id       = "EVT-2026-0001"
-    timestamp      = "2026-12-19T14:30:00Z"
-    source         = "Windows Endpoint"
-    source_type    = "endpoint"
-    hostname       = "DESKTOP-001"
-    source_ip      = "192.168.1.10"
-    destination_ip = "8.8.8.8"
-    username       = "admin"
-    event_type     = "failed_login"
-    severity       = "medium"
-    description    = "Multiple failed login attempts detected."
-    raw_log        = "Example raw security log message"
-    metadata       = @{
-        failed_attempts       = 5
-        authentication_method = "password"
-    }
+$env:SOC_ADMIN_KEY = "<paste-your-admin-api-key>"
+$adminHeaders = @{ "X-API-Key" = $env:SOC_ADMIN_KEY }
+```
+
+Create a dedicated ingestion-only key (`events:write` only — cannot read events
+or change statuses):
+
+```powershell
+$keyBody = @{
+    name        = "office-collector-01"
+    description = "Ingestion-only key for synthetic/demo testing"
+    scopes      = @("events:write")
+} | ConvertTo-Json
+
+$createdKey = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8081/api/v1/auth/api-keys" `
+    -Headers $adminHeaders -ContentType "application/json" -Body $keyBody
+
+$ingestHeaders = @{ "X-API-Key" = $createdKey.api_key }
+```
+
+Ingest a batch of events:
+
+```powershell
+$batchBody = @{
+    events = @(
+        @{
+            event_id    = "EVT-DEMO-0001"
+            timestamp   = "2026-12-19T14:30:00Z"
+            source      = "Windows Endpoint"
+            source_type = "endpoint"
+            hostname    = "DESKTOP-001"
+            event_type  = "failed_login"
+            severity    = "medium"
+            description = "Sample failed login event."
+        }
+    )
 } | ConvertTo-Json -Depth 5
 
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8081/api/v1/events" -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8081/api/v1/events/batch" `
+    -Headers $ingestHeaders -ContentType "application/json" -Body $batchBody
 ```
 
-List and filter events:
+Query events and audit logs (with admin key):
 
 ```powershell
-Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/events?severity=medium&limit=20&offset=0"
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/events?severity=medium&limit=20&offset=0" -Headers $adminHeaders
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/audit-logs?action=event.batch_ingested&limit=20" -Headers $adminHeaders
 ```
 
-Retrieve one event:
+Revoke the ingestion key when done:
 
 ```powershell
-Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8081/api/v1/events/EVT-2026-0001"
+Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:8081/api/v1/auth/api-keys/$($createdKey.key_id)" -Headers $adminHeaders
 ```
 
-Update event status:
+## Synthetic security event generator
+
+Generate clearly labeled synthetic events covering 10 common SOC scenarios
+(no attacks or commands are executed, and only documentation/private IPs are used):
 
 ```powershell
-$statusBody = @{ status = "investigating" } | ConvertTo-Json
-Invoke-RestMethod -Method Patch -Uri "http://127.0.0.1:8081/api/v1/events/EVT-2026-0001/status" -ContentType "application/json" -Body $statusBody
+# Safe dry-run (no API key or running server required)
+.\.venv\Scripts\python.exe scripts\generate_security_events.py --count 10 --dry-run
+
+# Submit 20 synthetic events through the authenticated batch API
+$env:SOC_API_URL = "http://127.0.0.1:8081"
+$env:SOC_API_KEY = $createdKey.api_key
+.\.venv\Scripts\python.exe scripts\generate_security_events.py --count 20
 ```
+
+Optional flags: `--batch-size`, `--delay`, `--severity-weights`, `--seed`, `--single`.
 
 ## Run tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m pytest -v
 ```
 
-## Project layout
+## Security limitations (Stage 3)
 
-```text
-backend/
-  app/
-    api/              FastAPI route modules (health and security events)
-    core/             Environment-backed application configuration
-    db/               SQLAlchemy base, engine, session, and init helpers
-    models/           SQLAlchemy ORM models (SecurityEvent)
-    schemas/          Pydantic v2 validation and response schemas
-    main.py           FastAPI entry point, lifespan, and error handlers
-  tests/              Pytest tests for health, database, and events API
-database/             Local SQLite database created automatically (gitignored)
-detection-rules/      Versioned detection rules (future stage)
-ai-engine/            AI investigation services (future stage)
-threat-intelligence/  Enrichment integrations (future stage)
-config/               Deployment and configuration assets
-documentation/        Architecture and project documentation
-scripts/              Developer and operational scripts
-testing/              Cross-component test assets
-```
-
-## Security direction
-
-Collected logs are treated strictly as untrusted data and are never executed
-or interpreted as instructions. API inputs are validated with Pydantic v2,
-queries use parameterized SQLAlchemy ORM statements, field sizes are capped,
-internal database identifiers and stack traces are not exposed in responses,
-and event deletion is disabled. Later stages will add authentication,
-role-based access control, audit logging, secret management, and explicit human
-approval for response actions.
+- Bind strictly to `127.0.0.1` for local development; TLS termination and a
+  reverse proxy are required before exposing the API over a network.
+- No rate limiting or brute-force lockout exists yet.
+- Audit logs are append-only via the API, not cryptographically tamper-evident
+  (direct SQLite file access could still alter rows).
+- No human user accounts, MFA, RBAC roles, or password rotation exist yet.
+- Logs remain untrusted data; never execute or interpret `raw_log` contents.
